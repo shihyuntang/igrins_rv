@@ -133,10 +133,12 @@ def telfitter(watm_in, satm_in, a0ucut, inparam, night, order, args,
 
     os.environ['PYSYN_CDBS'] = inparam.cdbsloc
 
-    # Define to fitter objects, one for actual fit and one for high 
-    # res model generation
-    fitter  = TelluricFitter(debug=False, print_lblrtm_output=args.debug)
-    fitter2 = TelluricFitter(debug=False, print_lblrtm_output=args.debug)
+    # Use separate fitters for the fit and high-resolution model generation.
+    # The installed TelFit requires a path for its per-iteration trace.
+    fitter = TelluricFitter(debug=False, print_lblrtm_output=args.debug, cache_models=True,
+                            chisq_path=os.devnull, prefer_hk_tape=True)
+    fitter2 = TelluricFitter(debug=False, print_lblrtm_output=args.debug, cache_models=True,
+                             chisq_path=os.devnull, prefer_hk_tape=True)
 
     # Set the observatory location with a keyword
     # altitude in km
@@ -189,10 +191,10 @@ def telfitter(watm_in, satm_in, a0ucut, inparam, night, order, args,
     # and GeminiS data does not.
     # If temperature info. is available:
     if inparam.temps[night] != 'NOINFO': 
-        toadjust["angle"]       = np.float(inparam.zds[night]    )        # Zenith distance
-        toadjust["pressure"]    = np.float(inparam.press[night]  )        # Pressure, in hPa
-        toadjust["temperature"] = np.float(inparam.temps[night]  )+273.15 # Temperature in Kelvin
-        tofit["h2o"]            = np.float(inparam.humids[night] )        # Percent humidity, at the observatory altitude
+        toadjust["angle"]       = float(inparam.zds[night]    )        # Zenith distance
+        toadjust["pressure"]    = float(inparam.press[night]  )        # Pressure, in hPa
+        toadjust["temperature"] = float(inparam.temps[night]  )+273.15 # Temperature in Kelvin
+        tofit["h2o"]            = float(inparam.humids[night] )        # Percent humidity, at the observatory altitude
         tobound["h2o"]          = _telfit_default_vary_bound_dic["h2o"]
         
     elif inparam.zds[night] != 'NOINFO': 
@@ -200,8 +202,8 @@ def telfitter(watm_in, satm_in, a0ucut, inparam, night, order, args,
         # If parameters are not in fits file, use initial guesses and letting them vary.
         # Guesses are taken from mean of parameters from DCT GJ281 data.
 
-        toadjust["angle"]       = np.float(inparam.zds[night]    )        # Zenith distance
-        tofit["h2o"]            = np.float(inparam.humids[night] )        # Percent humidity, at the observatory altitude
+        toadjust["angle"]       = float(inparam.zds[night]    )        # Zenith distance
+        tofit["h2o"]            = float(inparam.humids[night] )        # Percent humidity, at the observatory altitude
         tobound["h2o"]          = _telfit_default_vary_bound_dic["h2o"]
     else:
         pass
@@ -334,7 +336,7 @@ def telfitter(watm_in, satm_in, a0ucut, inparam, night, order, args,
         fig.savefig(
             '{}/figs_{}/A0Telfit_Order{}_{}_{}.png'.format(
                 inparam.outpath, args.band, order, night, masterbeam),
-                format='png', bbox_inches='tight', overwrite=True)
+                format='png', bbox_inches='tight')
 
 
     # Generate telluric template with these parameters but at 
@@ -441,6 +443,6 @@ def telfitter(watm_in, satm_in, a0ucut, inparam, night, order, args,
             fig.savefig(
                 '{}/figs_{}/A0Telfit_Order{}_{}_{}_{}.png'.format(
                     inparam.outpath, args.band, order, night, masterbeam, mol),
-                    format='png', bbox_inches='tight', overwrite=True)
+                    format='png', bbox_inches='tight')
 
     return wavefitted, satmTel, names, parfittedL, wcont1, cont1, molsout, molwaves, molfluxes

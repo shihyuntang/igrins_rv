@@ -122,9 +122,9 @@ After a while, you should get this final info:
 
 ```
 A0 Fitting Done!
-A0 Fitting using TelFit finished, Duration: 0:45:41.780903
+A0 Fitting using TelFit finished, Duration: 0:10:39.516759
 The synthetic telluric templates have been saved under ./Output/GJ281_K/A0Fits
-If you chose to generate plots, they are saved under ./Output/GJ281_K/A0Fits/figs
+If you chose to generate plots, they are saved under ./Output/GJ281_K/A0Fits/figs_K
 ####################################################################################
 You can now run main_step2.py to produce RV and vsini initial guess(es)
 ####################################################################################
@@ -171,9 +171,7 @@ Using K-band synthetic stellar template...
 synthetic stellar template with T4000 logg4.5!!!!!
 Stellar template resolution is ~0.03 Angstrom, rebinning to 0.045 Angstrom...
 
-SUBMITTING | : 100%|███████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 462.79it/s]
-PROCESSING | : 100%|███████████████████████████████████████████████████████████████| 6/6 [08:15<00:00, 85.37s/it]
-COLLECTING | : 100%|███████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 87078.98it/s]
+Fitting nights: 100%|████████████████████████████████████████| 6/6 [00:54<00:00,  9.01s/it]
  
 ```
 While the code is running, visit {doc}`Step 2 Initial Convergence` to learn more about what is going on here.
@@ -181,9 +179,10 @@ While the code is running, visit {doc}`Step 2 Initial Convergence` to learn more
 After a while, you should get this final printout:
 ```
 --------!Initial Guess!--------
-RV results:    mean= 20.0680 km/s, median= 20.0738 km/s, std= 0.0384 km/s
+RV results:    mean= 20.0441 km/s, median= 20.0466 km/s, std= 0.0527 km/s
 vsini results: mean= 5.0000 km/s, median= 5.0000 km/s, std= 0.0000 km/s
-RV Initial Guess DONE... Duration: 0:08:15.226742
+
+RV Initial Guess DONE... Duration: 0:01:07.190147
 Output saved under ./Output/GJ281_K/Initguesser_results_1.csv
 ---------------------------------------------------------------
 You can now try to get a better RV initial guess with by rerunning Step 2 with -gX set to the run number you just completed.
@@ -218,17 +217,18 @@ Using K-band synthetic stellar template...
 synthetic stellar template with T4000 logg4.5!!!!!
 Stellar template resolution is ~0.03 Angstrom, rebinning to 0.045 Angstrom...
 
-QUEUEING TASKS | : 100%|███████████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 283.09it/s]
-PROCESSING TASKS | : 100%|█████████████████████████████████████████████████████████████████| 6/6 [08:19<00:00, 83.17s/it]
-COLLECTING RESULTS | : 100%|███████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 69905.07it/s]
 
+Fitting nights: 100%|████████████████████████████████████████| 6/6 [00:54<00:00,  9.06s/it]
 --------!Initial Guess!--------
-RV results:    mean= 20.0802 km/s, median= 20.0862 km/s, std= 0.0398 km/s
-vsini results: mean= 2.9907 km/s, median= 3.0082 km/s, std= 0.1662 km/s
-RV Initial Guess DONE... Duration: 0:08:19.469011
+RV results:    mean= 20.0560 km/s, median= 20.0575 km/s, std= 0.0551 km/s
+vsini results: mean= 3.2157 km/s, median= 3.2093 km/s, std= 0.1740 km/s
+
+RV Initial Guess DONE... Duration: 0:01:04.304367
 Output saved under ./Output/GJ281_K/Initguesser_results_2.csv
 ---------------------------------------------------------------
-You can now try to get a better RV initial guess with by rerunning Step 2 with -gX set to the run number you just completed.
+
+You can now try to get a better RV initial guess with by
+rerunning Step 2 with -gX set to the run number you just completed.
 OR, you can go on to the full RV analysis in Step 3.
 ####################################################################################
 ```
@@ -237,12 +237,12 @@ OR, you can go on to the full RV analysis in Step 3.
 ### Step 3: Full Analysis
 #### Step 3 - Run No. 1 (get better vsini value with -v 5)
 The input parameters for Step 3 are based on the results from step 2. \
-For the starting vsini guess (`-i`), use the printout from Step2: `vsini results: mean= 2.9907 km/s` from step2 (command: `-i 2.9907`).\
+For the starting vsini guess (`-i`), use the printout from Step2: `vsini results: mean= 3.2157 km/s` from step2 (command: `-i 3.2157`).\
 For the starting guesses for the RVs, use the `./Output/GJ281_K/Initguesser_results_2.csv` from Step 2 (command: `-gS init -gX 2`).
 
 Input:
 ```shell
-(igrins_rv) ~/igrins_rv $ python main_step3.py GJ281 -mode TAR -HorK K -Wr 1 -nAB 1 -i 2.9907 -v 5 -gS init -gX 2 -t synthetic -temp 4000 -logg 4.5 -c 6 -plot -sk_check
+(igrins_rv) ~/igrins_rv $ python main_step3.py GJ281 -mode TAR -HorK K -Wr 1 -nAB 2 -i 3.2157 -v 5 -gS init -gX 2 -t synthetic -temp 4000 -logg 4.5 -c 6 -plot -sk_check
 ```
 Output:
 ```
@@ -253,60 +253,57 @@ Running Step 3 for GJ281...
 This will take a while..........
 Writing output to ./Output/GJ281_K/RV_results_1
 Analyze with 6 nights
+
+ Loading stellar template...
+
 Using K-band synthetic stellar template...
 synthetic stellar template with T4000 logg4.5!!!!!
 Stellar template resolution is ~0.03 Angstrom, rebinning to 0.045 Angstrom...
 
-Working on order 4 (01/03)
-QUEUEING TASKS | : 100%|███████████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 251.60it/s]
-PROCESSING TASKS | : 100%|█████████████████████████████████████████████████████████████████| 6/6 [1:06:53<00:00, 668.84s/it]
-COLLECTING RESULTS | : 100%|███████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 66400.59it/s]
-Working on order 5 (02/03)
-QUEUEING TASKS | : 100%|███████████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 288.09it/s]
-PROCESSING TASKS | : 100%|█████████████████████████████████████████████████████████████████| 6/6 [48:14<00:00, 482.39s/it]
-COLLECTING RESULTS | : 100%|███████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 76491.87it/s]
-Working on order 6 (03/03)
-QUEUEING TASKS | : 100%|███████████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 298.72it/s]
-PROCESSING TASKS | : 100%|█████████████████████████████████████████████████████████████████| 6/6 [1:14:39<00:00, 746.57s/it]
-COLLECTING RESULTS | : 100%|███████████████████████████████████████████████████████████████| 6/6 [00:00<00:00, 84449.07it/s]
-...
-```
-While the code is running, visit {doc}`Step 3 Full Analysis` to learn more about what is going on here.
 
-After a while, you should get these final info.
-```
-RV mean = 20.1014 km/s, std = 0.0796 km/s
-vsini mean = 3.2160 km/s, std = 0.3134 km/s
+Collecting order 4 (01/03)
+Collecting order 5 (02/03)
+Collecting order 6 (03/03)
+Fitting nights and orders: 100%|███████████████████████████| 18/18 [16:58<00:00, 56.60s/it]
+
+
+RV mean = 20.0650 km/s, std = 0.0426 km/s
+vsini mean = 3.2801 km/s, std = 0.2820 km/s
 
 **********************************************************************************
 WARNING!! you got warning message during this run. Please check the log file under:
-          ./Output/GJ281_K/GJ281_K_A0Fits.log
+          ./Output/GJ281_K/GJ281_K.log
 **********************************************************************************
 
-Whole process DONE!!!!!!, Duration: 3:09:48.566853
+Whole process DONE!!!!!!, Duration: 0:15:38.257214
 Output saved under ./Output/GJ281_K/RV_results_1
 The final RV estimates you are looking for are in the RVresultsSummary files!
+####################################################################################
 ```
 You can visually check how the fitting went by looking at the plots saved under `./Output/GJ281_K/figs/main_step3_K_1/`
 
 
 #### Step 3 - Run No. 2 (fix vsini with -v 0)
 > The command differences from the previous one are:
-> 1. -i 3.1850 --> 3.3244 (start the mean vsini output by the previous run)
+> 1. -i 3.2157 --> 3.2801 (start the mean vsini output by the previous run)
 > 2. -gS init -gX 2 --> -gS rvre -gX 1 (start from the output RVs from the previous run, e.g., `./Output/GJ281_K/RVresultsSummary_1.csv`)
-> 3. -abs_out abs --> -abs_out rel (get relative, not absolute, RVs)
 
 Input:
 ```shell
-(igrins_rv) ~/igrins_rv $ python main_step3.py GJ281 -mode TAR -HorK K -Wr 1 -nAB 1 -i 3.3244 -v 0 -gS rvre -gX 1 -t synthetic -temp 4000 -logg 4.5 -c 6 -plot -sk_check
+(igrins_rv) ~/igrins_rv $ python main_step3.py GJ281 -mode TAR -HorK K -Wr 1 -nAB 2 -i 3.2801 -v 0 -gS rvre -gX 1 -t synthetic -temp 4000 -logg 4.5 -c 6 -plot -sk_check
 ```
 Output:
 ```
 ...
-RV mean = -0.0071 km/s, std = 0.0291 km/s
-vsini mean = 3.3244 km/s, std = 0.0000 km/s
+RV mean = 20.0710 km/s, std = 0.0414 km/s
+vsini mean = 3.2801 km/s, std = 0.0000 km/s
 
-Whole process DONE!!!!!!, Duration: 0:32:08.984956
+**********************************************************************************
+WARNING!! you got warning message during this run. Please check the log file under:
+          ./Output/GJ281_K/GJ281_K.log
+**********************************************************************************
+
+Whole process DONE!!!!!!, Duration: 0:14:36.001118
 Output saved under ./Output/GJ281_K/RV_results_2
 The final RV estimates you are looking for are in the RVresultsSummary files!
 ####################################################################################
@@ -314,22 +311,26 @@ The final RV estimates you are looking for are in the RVresultsSummary files!
 
 #### Step 3 - Run No. 3 (vsini fixed at its best fit plus 1 sigma)
 > Difference in the terminal command from the previous one is:
-> 1. -i 3.3244 --> 3.7557 (Use RV_results_1's mean vsini plus the standard deviation of that estimate, 3.3244 + 0.4313 = 3.7557)
+> 1. -i 3.2801 --> 3.5621 (Use RV_results_1's mean vsini plus the standard deviation of that estimate, vsini mean = 3.2801 + 0.2820 = 3.5621)
 
 Input:
 ```shell
-(igrins_rv) ~/igrins_rv $ python main_step3.py GJ281 -mode TAR -HorK K -Wr 1 -nAB 1 -i 3.7557 -v 0 -gS rvre -gX 1 -t synthetic -temp 4000 -logg 4.5 -c 6 -plot -abs_out rel -sk_check
+(igrins_rv) ~/igrins_rv $ python main_step3.py GJ281 -mode TAR -HorK K -Wr 1 -nAB 2 -i 3.5621 -v 0 -gS rvre -gX 1 -t synthetic -temp 4000 -logg 4.5 -c 6 -plot -sk_check
 ```
 Output:
 ```
 ...
-RV mean = -0.0075 km/s, std = 0.0316 km/s
-vsini mean = 3.7557 km/s, std = 0.0000 km/s
+RV mean = 20.0696 km/s, std = 0.0415 km/s
+vsini mean = 3.5621 km/s, std = 0.0000 km/s
 
-Whole process DONE!!!!!!, Duration: 0:30:54.705114
+**********************************************************************************
+WARNING!! you got warning message during this run. Please check the log file under:
+          ./Output/GJ281_K/GJ281_K.log
+**********************************************************************************
+
+Whole process DONE!!!!!!, Duration: 0:15:01.870891
 Output saved under ./Output/GJ281_K/RV_results_3
 The final RV estimates you are looking for are in the RVresultsSummary files!
-####################################################################################
 ```
 
 Why would you purposefully try to calculate RVs with vsini offset from your best estimate? Read about {doc}`Step 4 vsini Uncertainty Calculation`.
@@ -355,10 +356,10 @@ Press [Y]es to continue, [N]o to quite...
 ---------------------------------------------------------------
 Running Step 4 for GJ281...
 Writing output to ./Output/GJ281_K/RV_results_2_3_combined
-Combined RV results: mean=-0.0071 km/s, std=0.0291 km/s
+Combined RV results: mean=20.0710 km/s, std=0.0414 km/s
 
 
-Whole process DONE!!!!!!, Duration: 0:00:02.393307
+Whole process DONE!!!!!!, Duration: 0:00:03.273163
 Output saved under ./Output/GJ281_K/RV_results_2_3_combined
 ####################################################################################
 ```

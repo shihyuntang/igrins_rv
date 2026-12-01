@@ -170,7 +170,7 @@ def read_prepdata(args):
     orders = np.array(bounddata['order'], dtype=int)
     masks = np.array(bounddata['masks'])
     xbounddict = {orders[i]:np.array([starts[i],ends[i]]) for i in range(len(starts))}
-    maskdict = {orders[i]:masks[i] for i in range(len(starts))}
+    maskdict = dict(zip(orders, masks))
 
     # Attribute A and B exposures to right file numbers
     tagsA = {}; tagsB = {}; jds = {}; bvcs = {}

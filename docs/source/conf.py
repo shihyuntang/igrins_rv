@@ -4,6 +4,8 @@
 # list see the documentation:
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
 
+from pathlib import Path
+
 # -- Path setup --------------------------------------------------------------
 
 # If extensions (or modules to document with autodoc) are in another directory,
@@ -21,7 +23,8 @@ copyright = '2022, Asa G. Stahl & Shih-Yun Tang'
 author = 'Asa G. Stahl & Shih-Yun Tang'
 
 # The full version, including alpha/beta/rc tags
-release = '1.5.1'
+release = (Path(__file__).resolve().parents[2] / 'VERSION').read_text().strip()
+version = release
 
 
 # -- General configuration ---------------------------------------------------

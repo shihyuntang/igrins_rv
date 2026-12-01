@@ -1,3 +1,7 @@
+from concurrent.futures import ProcessPoolExecutor, as_completed
+
+from tqdm import tqdm
+
 from Engine.importmodule import *
 from Engine.importmodule import read_prepdata
 from Engine.set_argparse import _argparse_step3
@@ -276,8 +280,9 @@ def save_raw_box(args, nights, inparam, name, order,
 
     c1 = fits.Column(name=f'NIGHT{order}',  array=nightsbox, format=f'{len(nights[0])}A' )
     c2 = fits.Column(name=f'RV{order}',     array=rvbox,     format='D')
-    c3 = fits.Column(name=f'PARFIT{order}', array=parfitbox, format=f'{len(parfitbox[0,:])}D',
-                        dim=(1,len(parfitbox[0,:])))
+    n_parameters = parfitbox.shape[1]
+    c3 = fits.Column(name=f'PARFIT{order}', array=parfitbox, format=f'{n_parameters}D',
+                     dim=f'(1,{n_parameters})')
     c4 = fits.Column(name=f'VSINI{order}',  array=vsinibox,  format='D')
     c5 = fits.Column(name=f'TAG{order}',    array=tagbox,    format='4A')
     c6 = fits.Column(name=f'CHI{order}',    array=chibox,    format='D')
@@ -437,6 +442,8 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
         return (nightsout, rvsminibox, parfitminibox, vsiniminibox,
                     tagsminibox, rvsminibox2, vsiniminibox2, chisminibox)
 
+    # Step 1 provides one template per beam, shared by every exposure here.
+    telluric_by_beam = {}
     # Iterate over all A/B exposures
     for t in range(len(tagsnight)):
         tag = tagsnight[t]
@@ -456,49 +463,32 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
         else:
             IPpars = inparam.ips_loosemount_pars[args.band][masterbeam][order]
 
-        if beam == 'A':
-            antibeam = 'B'
-        elif beam == 'B':
-            antibeam = 'A'
-        else:
-            sys.exit(
-                f'EXIT, beam (nodding) can only be A or B, getting {beam}...')
+        if beam not in ('A', 'B'):
+            sys.exit(f'EXIT, beam (nodding) can only be A or B, getting {beam}...')
 
-        #-------------------------------------------------------------------------------
-        # Load synthetic telluric template generated during Step 1.
-        A0loc = f'./Output/{args.targname}_{args.band}/A0Fits/'\
-                    f'{night[:8]}A0_{beam}treated_{args.band}.fits'
+        if beam not in telluric_by_beam:
+            a0_path = (f'./Output/{args.targname}_{args.band}/A0Fits/'
+                       f'{night[:8]}A0_{beam}treated_{args.band}.fits')
+            with fits.open(a0_path) as hdus:
+                flag_column = f'ERRORFLAG{order}'
+                table = next(hdu.data for hdu in hdus[1:]
+                             if hdu.columns.names[0] == flag_column)
+                if table[flag_column][0] == 1:
+                    logger.warning(
+                        f'  --> TELFIT ENCOUNTERED CRITICAL ERROR IN ORDER: '
+                        f'{order} NIGHT: {night}, skipping...'
+                    )
+                    return (nightsout, rvsminibox, parfitminibox, vsiniminibox,
+                            tagsminibox, rvsminibox2, vsiniminibox2, chisminibox)
 
-        hdulist = fits.open(A0loc)
-        num_orders = 0
-        for i in range(25):
-            try:
-                hdulist[i].columns[0].name[9:]
-                num_orders += 1
-            except:
-                continue
-        fits_layer = [ i for i in np.arange(num_orders)+1 \
-                        if int(hdulist[i].columns[0].name[9:]) == order ][0]
-        tbdata = hdulist[ fits_layer ].data
-        flag = np.array(tbdata[f'ERRORFLAG{order}'])[0]
+                # setup_tel extracts independent arrays before the FITS is closed.
+                watm, satm, a0contx, blaze, molnames, watmmols, satmmols = setup_tel(
+                    args, night, beam, order, table)
+            maskwaves = h2o_masker(
+                inparam, args, order, night, watm, satm, molnames, watmmols, satmmols)
+            telluric_by_beam[beam] = watm, satm, a0contx, blaze, maskwaves
 
-        # Check whether Telfit hit critical error in Step 1 for the chosen
-        # order with this night. If so, skip.
-        if flag == 1:
-            logger.warning(f'  --> TELFIT ENCOUNTERED CRITICAL ERROR IN ORDER: '
-                                f'{order} NIGHT: {night}, skipping...')
-
-            return (nightsout, rvsminibox, parfitminibox, vsiniminibox,
-                        tagsminibox, rvsminibox2, vsiniminibox2, chisminibox)
-
-        watm, satm, a0contx, continuum, molnames, watmmols, satmmols = setup_tel(
-            args, night, beam, order, tbdata
-            )
-
-        maskwaves = h2o_masker(
-            inparam, args, order, night, watm, satm, molnames, watmmols, 
-            satmmols
-            )
+        watm, satm, a0contx, blaze, maskwaves = telluric_by_beam[beam]
         #-------------------------------------------------------------------------------
 
         bound_cut = _setup_bound_cut(
@@ -541,11 +531,6 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
                         ))
                 return (nightsout, rvsminibox, parfitminibox, vsiniminibox,
                             tagsminibox, rvsminibox2, vsiniminibox2, chisminibox)
-
-        # Save data for second template cutting after optimization cycle 1 done
-        s_save = s_piece.copy()
-        x_save = x_piece.copy()
-        u_save = u_piece.copy()
 
         satm_in, watm_in, wave_piece, s_piece, u_piece, x_piece = trim_tel_data(
             watm, satm, wave_piece, s_piece, u_piece, x_piece
@@ -607,7 +592,8 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
         mwave_in = mwave_in[1:-1]
         mflux_in = mflux_in[1:-1]
 
-        # Normalize continuum from A0 to flux scale of data
+        # The normalization is specific to this exposure. Keep the cached blaze intact.
+        continuum = blaze.copy()
         continuum /= np.nanmedian(continuum)
         continuum *= np.nanpercentile(s_piece, 99)
 
@@ -739,9 +725,9 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
             ## After first cycle, use best fit model to identify CRs/hot pixels
             if nc == 1:
                 parfit = parfit_1.copy()
-                CRmaskF = cr_masker(parfit, fitobj, args.binary)
-
-                _, _, w, _ = fmod(parfit, fitobj, binary=args.binary)
+                cycle_model = fmod(parfit, fitobj, binary=args.binary)
+                CRmaskF = cr_masker(parfit, fitobj, args.binary, model=cycle_model)
+                _, _, w, _ = cycle_model
                 
                 molmask = mask_wave2pixel_range(maskwaves, fitobj, w)
                 template_mask = molmask if args.band == 'K' else []
@@ -786,7 +772,9 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
 
         # if best fit model dips below zero at any point, we're to
         # close to edge of blaze, fit may be comrpomised, throw out result
-        smod,chisq,trash,trash2 = fmod(parfit, fitobj, args.binary)
+        # Reuse the full model for the acceptance check, plot and stored chi-square.
+        final_model = fmod(parfit, fitobj, args.binary)
+        smod, chisq, _, _ = final_model
         if len(smod[(smod < 0)]) > 0:
             logger.warning(f'  --> Best fit model dips below 0 for {night}! '
                                 'May be too close to edge of blaze, throwing '
@@ -815,7 +803,7 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
                 trk, inparam, args, step2or3,order)
             outplotter_23(
                 parfit, fitobj,  'parfit_{}_{}_{}'.format(order,night,tag),
-                trk, inparam, args, step2or3,order, chi_new=chisq)
+                trk, inparam, args, step2or3, order, chi_new=chisq, model=final_model)
 
         rv0 = parfit[0]
 
@@ -825,8 +813,7 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
         parfitminibox[t]= parfit
         vsiniminibox[t] = parfit[4]
         tagsminibox[t]  = tag
-        fit,chi,trash,trash2 = fmod(parfit, fitobj,args.binary)
-        chisminibox[t]  = chi
+        chisminibox[t]  = chisq
         if args.binary:
             rv2 = parfit[24]
             rvsminibox2[t]   = rv2  + inparam.bvcs[night+tag] \
@@ -849,6 +836,57 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
 
 #-------------------------------------------------------------------------------
 #-------------------------------------------------------------------------------
+def initialize_fitting_worker(args, inparam, orders, trk, step2or3):
+    """Load the shared run context once per process."""
+    global logger, worker_context
+    worker_context = args, inparam, orders, trk, step2or3
+    if 'logger' not in globals():
+        logger, stream_handler = setup_logger(args, inparam.outpath)
+        if not args.debug:
+            logger.removeHandler(stream_handler)
+
+
+def fit_night_order(job):
+    """Fit all exposures for one night and order, including their shared cuts."""
+    order_index, night_index = job
+    args, inparam, orders, trk, step = worker_context
+    return main(args, inparam, orders, order_index, trk, step, night_index)
+
+
+def fit_orders(args, inparam, orders, trk, step2or3):
+    n_nights = len(inparam.nights)
+    jobs = [(order, night) for order in range(len(orders)) for night in range(n_nights)]
+    initargs = args, inparam, orders, trk, step2or3
+
+    if args.Nthreads == 1:
+        initialize_fitting_worker(*initargs)
+        for order in range(len(orders)):
+            yield order, [fit_night_order((order, night)) for night in range(n_nights)]
+        return
+
+    # More exposures generally take longer. Queue those jobs first so that
+    # shorter jobs can fill the gaps as each worker finishes.
+    exposure_counts = [len(inparam.tagsA[night]) + len(inparam.tagsB[night])
+                       for night in inparam.nights]
+    jobs.sort(key=lambda job: exposure_counts[job[1]], reverse=True)
+    order_results = [[None] * n_nights for _ in orders]
+    remaining = [n_nights] * len(orders)
+    next_order = 0
+
+    with ProcessPoolExecutor(max_workers=args.Nthreads, initializer=initialize_fitting_worker,
+                             initargs=initargs) as pool:
+        pending = {pool.submit(fit_night_order, job): job for job in jobs}
+        for future in tqdm(as_completed(pending), total=len(jobs), desc='Fitting nights and orders'):
+            order, night = pending.pop(future)
+            order_results[order][night] = future.result()
+            remaining[order] -= 1
+            # Preserve the order of FITS extensions and nights in each table.
+            while next_order < len(orders) and remaining[next_order] == 0:
+                yield next_order, order_results[next_order]
+                order_results[next_order] = None
+                next_order += 1
+
+
 if __name__ == '__main__':
 
     args = _argparse_step3()
@@ -1045,20 +1083,10 @@ For H band RVs: We do not expect any systematic changes in the H band as the
     if not args.debug: logger.removeHandler(stream_hander)
     print('\n')
 
-    # Run order by order, multiprocessing over nights within an order
-    for jerp in range(len(orders)):
+    for jerp, outs in fit_orders(args, inparam, orders, trk, step2or3):
         if not args.debug:
-            print('Working on order {} ({:02d}/{:02d})'.format(
-                orders[jerp], int(jerp+1), len(orders)
-                ))
-
-        func = partial(main, args, inparam, orders, jerp, trk, step2or3 )
-        outs = pqdm(np.arange(len(nightsFinal)), func, n_jobs=args.Nthreads)
-
-        # for ii in np.arange(len(nightsFinal)):
-        #     main(args, inparam, orders, jerp, trk, step2or3, ii)
-
-        #-------------------------------------------------------------------------------
+            tqdm.write(f'Collecting order {orders[jerp]} ({jerp+1:02d}/{len(orders):02d})',
+                       file=sys.stderr)
 
         # Collect outputs: the reference night, the best fit RV, vsini, and other parameters
         for i in range(len(nights)):
@@ -1567,14 +1595,13 @@ For H band RVs: We do not expect any systematic changes in the H band as the
                 np.nanstd(vsinifinalCombined2))
                 )
 
-    warning_r = log_warning_id(
-        f'{outpath}/{args.targname}_{args.band}.log', start_time
-        )
+    log_path = f'{outpath}/{args.targname}_{args.band}.log'
+    warning_r = log_warning_id(log_path, start_time)
     if warning_r:
         print(f'''
 **********************************************************************************
 WARNING!! you got warning message during this run. Please check the log file under:
-          {outpath}/{args.targname}_{args.band}_A0Fits.log
+          {log_path}
 **********************************************************************************
 ''')
     end_time = datetime.now()

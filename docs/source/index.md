@@ -11,6 +11,9 @@
 
 # IGRINS RV: A Radial Velocity Pipeline for IGRINS
 
+This documentation is for IGRINS RV {sub-ref}`release`. See the
+{doc}`Version history` for changes.
+
 **IGRINS RV** is a ``python`` open source pipeline for extracting radial velocities (RVs) from spectra taken with the Immersion GRating INfrared Spectrometer (IGRINS). It uses a modified forward modeling technique that leverages telluric absorption lines as a common-path wavelength calibrator. **IGRINS RV** achieves an RV precision in the H and K bands of around 25-30 m/s for narrow-line stars, and it has successfully recovered the planet-induced RV signals of both HD 189733 and &tau; Boo A. Visit [Stahl et al. 2021](https://ui.adsabs.harvard.edu/abs/2021AJ....161..283S/abstract) to see the published paper.
 
 If you have any questions, suggestions, or wish to report a bug, please let us know by either opening an issue or contacting us: Asa G. Stahl (asa.stahl@rice.edu) or Shih-Yun Tang (sytang@lowell.edu).
@@ -19,7 +22,13 @@ More on how to contribute can be found in {ref}`Q: How do I help make **IGRINS R
 > Starting from v1.5.1, the example data & synthetic stellar templates are not shipped with **IGRINS RV** as to reduce the repo size. Synthetic stellar templates are now stored on google drive [link](https://drive.google.com/drive/folders/1WRiQ3PKCbhueQi6htd0zusq_1ieKXgHP?usp=sharing).
 
 **News:**
-* **2022/10/12: IGRINS RV v1.5.1!!**
+* **2026/12/01: IGRINS RV v2.0.0!!**
+    * **What's new?**
+      1. Updated the recommended environment to Python 3.13, NumPy 2.4, and NLopt 2.11.
+      2. Simplified TelFit installation with LBLRTM 12.17, LNFL 3.2, and the AER 3.9 line database.
+      3. About a 8× speedup across Steps 1–3 in the GJ281 K-band demo.
+
+* 2022/10/12: IGRINS RV v1.5.1
     * **Who might be effected?**
       * People with only a few observations (<~5) that use K band.
       * People who need more *precise* ABSOLUTE RV.

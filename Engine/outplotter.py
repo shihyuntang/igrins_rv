@@ -94,7 +94,7 @@ def outplotter_tel(parfit, fitobj, title, inparam, args, order, chi_new):
 
 def outplotter_23(
     parfit, fitobj, title, trk, inparam, args, step2or3, order, 
-    chi_new=0
+    chi_new=0, *, model=None
     ):
     '''
     Plots model fit to science target observation.
@@ -109,9 +109,12 @@ def outplotter_23(
     step2or3   : Whether run is Step 2 or Step 3
     order      : Echelle order, as characterized by file index (as opposed to m
                     number; for conversion between the two, see Stahl et al. 2021)
+    model      : Optional result of fmod for the same fit and parameters
     '''
 
-    fit,chi,w,cont = fmod(parfit, fitobj,args.binary)
+    if model is None:
+        model = fmod(parfit, fitobj, args.binary)
+    fit, chi, w, cont = model
 
     xdata = fitobj.x.copy()
     sdata = fitobj.s.copy()
@@ -287,7 +290,7 @@ def outplotter_23(
 
     fig.savefig(
         f'{inparam.outpath}/figs/main_step{step2or3}_{args.band}_{trk}/{title}.png',
-        bbox_inches='tight', format='png', overwrite=True)
+        bbox_inches='tight', format='png')
 
 def outplotter_rv(rvp, stdp, args, inparam, name, ara, kind):
 

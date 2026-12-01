@@ -29,9 +29,14 @@ If so, you are good!
 --
 
 ## Q: How can I tell `Telfit` to use `ifort` compiler?
-**Answer:** Change the order of compilers in `/Telluric-Fitter(-master)/setup.py` line [117](https://github.com/kgullikson88/Telluric-Fitter/blob/7ae98db278525e157d2d0abaf4697e2fe778d6bc/setup.py#L117) to 122
-from 
-```
+
+**Answer:** This is a legacy build option. See {doc}`Installation` for
+compiler support in the current release. On an Intel system with `ifort`
+installed, find `GetCompilerString()`
+in Telluric-Fitter's `setup.py`. Change the order of compilers and their
+corresponding entries in `comp_strs` from
+
+```python
     compilers = ["gfortran",
                  "ifort",
                  "g95"]
@@ -39,8 +44,10 @@ from
                  "INTEL",
                  "G95"]
 ```
+
 to
-```
+
+```python
     compilers = ["ifort",
                  "gfortran",
                  "g95"]
@@ -49,9 +56,28 @@ to
                  "G95"]
 ```
 
+Run the installation with `ifort` available on your `PATH`. If you already
+built this version combination with another compiler, follow
+{doc}`Use latest lblrtm` to build in a separate profile. You can also use
+`gfortran` on macOS and Linux with the original compiler order.
+
 --
 ## Q: Why do I see an error message with `ifort` while installing `Telfit`?
-**Answer:** Well...lucky you. This issue occurs if you have a new version of `ifort` but running with old versions of lblrtm/lnfl. Updating the lblrtm/lnfl (you might as well also update the aer_line_files) to the latest version will fix this. See {doc}`Use latest lblrtm` for detail instructions.
+**Answer:** This can happen if you have a newer version of `ifort` and are
+building older versions of LBLRTM or LNFL. Updating LBLRTM and LNFL may resolve
+this issue. You can also update the AER line files when creating the new profile.
+See {doc}`Use latest lblrtm` for details.
+
+If you expected the installer to use `gfortran`, run `gfortran --version` in
+the same shell. With the original compiler order, TelFit looks for `ifort`
+if it cannot find `gfortran`.
+
+--
+
+## Q: How do I switch TelFit versions?
+
+Between runs, point `~/.TelFit/current` to an already-built profile. TelFit
+follows that symlink by default. See {doc}`Use latest lblrtm` for the commands.
 
 --
 ## Q: What is the typical run time of **IGRINS RV**?

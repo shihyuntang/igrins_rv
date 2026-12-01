@@ -1,8 +1,16 @@
 
 # Version History
 
-## Public Release
-* **2022/10/12: IGRINS RV v1.5.1!!**\
+## Current release
+
+**IGRINS RV v{sub-ref}`release`**
+
+- Updated the recommended environment to Python 3.13, NumPy 2.4, and NLopt 2.11.
+- Streamlined TelFit installation with LBLRTM 12.17, LNFL 3.2, and the AER 3.9 line database.
+- Improved the speed of Steps 1–3 by reusing spectral calculations and keeping fitting workers available across jobs.
+
+## Previous releases
+* 2022/10/12: **IGRINS RV** v1.5.1\
   *What's new?:*
   1. Significantly reduced the K band RV shift between orders.
   2. Removed choice between *relative* and *absolute* RV modes (for both H and K band). Now only absolute RVs are calculated, but an order-to-order RV correction is still applied, and the uncertainties provided are updated to take into account this correction. (for more info, see {doc}`What to Know About v1.5.1 Update`)

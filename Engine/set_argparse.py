@@ -4,10 +4,11 @@ handeling all the argparse setup for all steps
 
 import argparse
 import multiprocessing as mp
+from pathlib import Path
 
 _epilog = "Contact authors: Asa Stahl (asa.stahl@rice.edu);\
                 Shih-Yun Tang (sytang@lowell.edu)"
-_igrins_version = '1.5.1'
+_igrins_version = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
 
 def _add_common_arguments_1(parser):
     parser.add_argument(
