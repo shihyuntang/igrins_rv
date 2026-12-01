@@ -1,6 +1,14 @@
+import os
+import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from io import BytesIO
 from tempfile import TemporaryDirectory
+
+# Step 1 already parallelizes fits across processes. Set Linux defaults before
+# importing NumPy or SciPy so each worker inherits a single-thread BLAS limit.
+if __name__ == '__main__' and sys.platform.startswith('linux'):
+    for variable in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'OMP_NUM_THREADS'):
+        os.environ.setdefault(variable, '1')
 
 from tqdm import tqdm
 
