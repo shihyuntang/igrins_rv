@@ -1,3 +1,17 @@
+import os
+import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from io import BytesIO
+from tempfile import TemporaryDirectory
+
+# Step 1 already parallelizes fits across processes. Set Linux defaults before
+# importing NumPy or SciPy so each worker inherits a single-thread BLAS limit.
+if __name__ == '__main__' and sys.platform.startswith('linux'):
+    for variable in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'OMP_NUM_THREADS'):
+        os.environ.setdefault(variable, '1')
+
+from tqdm import tqdm
+
 from Engine.importmodule import *
 from Engine.set_argparse import _argparse_step1
 
@@ -16,50 +30,27 @@ from Engine.crmask import cr_masker
 from Engine.molmask import h2o_masker
 #-------------------------------------------------------------------------------
 
-def a0_fits_write(hdu_0, firstorder, order, outpath, night, masterbeam,
-                    band):
-    """Output telfit generated synthetic telluric template
+logger = logging.getLogger(__name__)
 
-    Args:
-        hdu_0 (astropy.fits.BinTableHDU): Table to be write out
-        firstorder (int): The first order to run in this run
-        order (int): Current run order
-        outpath (str): Output dir
-        night (str): Observation night (or + _tag)
-        masterbeam (str): Beam (nodding). Can only be A or B
-        band (str): H or K band
-    """
 
-    if hdu_0 is None:
-        # write a error flag = 1
-        c0 = fits.Column(name = f'ERRORFLAG{order}',
-                            array = np.array([1]),
-                            format='K'
-                            )
-        cols = fits.ColDefs([c0])
-        hdu_1 = fits.BinTableHDU.from_columns(cols)
-    else:
-        hdu_1 = hdu_0
+def configure_logging(log_path, debug, console=False):
+    """Configure logging in the parent or a freshly spawned fit worker."""
+    if logger.handlers:
+        return  # Forked workers already have the parent's handlers.
+    logger.setLevel(logging.DEBUG if debug else logging.INFO)
+    logger.propagate = False
+    handler = logging.FileHandler(log_path)
+    handler.setFormatter(logging.Formatter(
+        '%(asctime)s: %(module)s.py: %(levelname)s--> %(message)s'))
+    logger.addHandler(handler)
+    if console:
+        logger.addHandler(logging.StreamHandler())
 
-    if order == firstorder:
-        # If first time writing fits file, make up filler primary hdu
-        bleh = np.ones((3,3))
-        primary_hdu = fits.PrimaryHDU(bleh)
-        hdul = fits.HDUList([primary_hdu, hdu_1])
-        hdul.writeto('{}/{}A0_{}treated_{}.fits'.format(outpath, night,
-                                                        masterbeam, band
-                                                        ),
-                                                        overwrite=True)
 
-    else:
-        hh = fits.open('{}/{}A0_{}treated_{}.fits'.format(outpath, night,
-                                                          masterbeam,
-                                                          band)
-                                                          )
-        hh.append(hdu_1)
-        hh.writeto('{}/{}A0_{}treated_{}.fits'.format(outpath, night,
-                                                      masterbeam, band),
-                                                      overwrite=True)
+def failed_order(order):
+    """Return the FITS extension for a skipped or unsuccessful fit."""
+    flag = fits.Column(name=f'ERRORFLAG{order}', array=np.array([1]), format='K')
+    return fits.BinTableHDU.from_columns([flag])
 
 
 def setup_fitting_init_pars(inparam, night, band, masterbeam, order):
@@ -176,16 +167,11 @@ def base_dpars_dict(use_sets, band, order):
     return dpars, c_order
 
 
-def main(args, inparam, jerp, orders, masterbeam, i):
-    """Main function for A0 fitting that will be threaded over
-    by multiprocessing
-    """
+def main(args, inparam, jerp, orders, masterbeam, i, b_table=None):
+    """Fit one nod and return the FITS extension for this order."""
 
     order = orders[jerp]            # current looped order
     night = str(inparam.nights[i])  # multiprocess assigned night
-    firstorder = orders[0]          # First order that will be analyzed,
-                                    # related to file writing
-
     if args.debug:
         print('Working on order {:02d}/{:02d} ({}), '
                 'night {}/{} ({}) PID:{}...'.format(int(jerp+1),
@@ -218,24 +204,18 @@ def main(args, inparam, jerp, orders, masterbeam, i):
             logger.warning('  --> Bad S/N {:1.3f} < {} for {}{}, SKIP'.format(
                 np.nanmedian(s2n), args.SN_cut, night, masterbeam)
                 )
-            pre_err = True
             logger.warning(f'  --> NIGHT {night}, ORDER {order} '
                                 'HIT ERROR DURING PRE_OPT')
-            a0_fits_write(None, firstorder, order, inparam.outpath, night,
-                            masterbeam, args.band)
-            return
+            return failed_order(order)
 
     except ZeroDivisionError:
         logger.warning('  --> There must be something wrong with '
                             'flux error = 0 for {}{}, SKIP'.format(
                                                     night, masterbeam)
                                                     )
-        pre_err = True
         logger.warning(f'  --> NIGHT {night}, ORDER {order} '
                             'HIT ERROR (flux error = 0) DURING PRE_OPT')
-        a0_fits_write(None, firstorder, order, inparam.outpath, night,
-                        masterbeam, args.band)
-        return
+        return failed_order(order)
 
     # Trim obvious outliers above the blaze (i.e. cosmic rays)
     # Do twice
@@ -287,39 +267,11 @@ def main(args, inparam, jerp, orders, masterbeam, i):
 
     elif masterbeam == 'A':
 
-        A0loc = f'./Output/{args.targname}_{args.band}/A0Fits/{night[:8]}A0_Btreated_{args.band}.fits'
-
-        try:
-            hdulist = fits.open(A0loc)
-            # Find corresponding table in fits file, given the tables do not go
-            # sequentially by order number due to multiprocessing in Step 1
-            num_orders = 0
-            for i in range(25):
-                try:
-                    hdulist[i].columns[0].name[9:]
-                    num_orders += 1
-                except:
-                    continue
-            fits_layer = [ i for i in np.arange(num_orders)+1 if
-                            int(hdulist[i].columns[0].name[9:]) == order ][0]
-            tbdata = hdulist[ fits_layer ].data
-            flag = np.array(tbdata[f'ERRORFLAG{order}'])[0]
-
-            # Check whether Telfit hit critical error in Step 1 for the chosen
-            # order with this night. If so, skip.
-            if flag == 1:
-                logger.warning(f'  --> TELFIT ENCOUNTERED CRITICAL ERROR '
-                                f'IN ORDER: {order} NIGHT: {night}, skipping...')
-                a0_fits_write(None, firstorder, order, inparam.outpath,
-                                night, masterbeam, args.band)
-                return
-
-        except IOError:
-            logger.warning(f'  --> No A0-fitted template for night {night}, '
-                                'skipping...')
-            a0_fits_write(None, firstorder, order, inparam.outpath, night,
-                            masterbeam, args.band)
-            return
+        tbdata = b_table.data
+        if tbdata[f'ERRORFLAG{order}'][0] == 1:
+            logger.warning(f'  --> TELFIT ENCOUNTERED CRITICAL ERROR '
+                           f'IN ORDER: {order} NIGHT: {night}, skipping...')
+            return failed_order(order)
 
         watm = tbdata['WATM'+str(order)]
         satm = tbdata['SATM'+str(order)]
@@ -452,6 +404,7 @@ def main(args, inparam, jerp, orders, masterbeam, i):
 
         nk = 1
         for optkind in optgroup:
+            # Continuum-only calls can reuse the broadened telluric model in Engine.opt.
             parfit_1 = optimizer(parstart, dpars[optkind], hardbounds,
                                     fitobj, optimize)
             if args.debug == True:
@@ -476,9 +429,7 @@ def main(args, inparam, jerp, orders, masterbeam, i):
     if parfit[3] < 0.2 or np.min(chisqs) > 1e9:
         logger.warning(f'  --> NIGHT {night}, ORDER {order} HAD TOO LITTLE '
                             'ABSORPTION OR DEVIATED FROM LIVINGSTON TOO MUCH')
-        a0_fits_write(None, firstorder, order, inparam.outpath, night,
-                        masterbeam, args.band)
-        return
+        return failed_order(order)
 
      # If A beam and fitting cont dip, do one more cycle of optimization
     if fitdip:
@@ -554,9 +505,7 @@ def main(args, inparam, jerp, orders, masterbeam, i):
         logger.warning(
             f'  --> TELFIT ENCOUNTERED CRITICAL ERROR IN ORDER: {order} '
                 f'NIGHT: {night}')
-        a0_fits_write(None, firstorder, order, inparam.outpath, night,
-                        masterbeam, args.band)
-        return
+        return failed_order(order)
 
     else: # If Telfit exited normally, proceed.
         #  Save best blaze function fit
@@ -582,8 +531,7 @@ def main(args, inparam, jerp, orders, masterbeam, i):
         cols = fits.ColDefs(collist)
         hdu_1 = fits.BinTableHDU.from_columns(cols)
 
-        a0_fits_write(hdu_1, firstorder, order, inparam.outpath,
-                        night, masterbeam, args.band)
+        return hdu_1
 
 
 #-------------------------------------------------------------------------------
@@ -639,7 +587,8 @@ def use_w(args):
                 pix  = [pixO[(np.argmin(abs(wO-wavebounds[k])))] for k in [0,1]]
                 pixs = pixs + pix
 
-            pixsS = list(sorted(pixs))
+            # Write Python numbers so Step 2 and Step 3 can read the masks.
+            pixsS = np.asarray(sorted(pixs)).tolist()
             q = pixsS[1:-1]
             if len(pixsS) == 2:
                 filew.write('{}, {}, {},[]\n'.format(
@@ -654,6 +603,68 @@ def use_w(args):
 #-------------------------------------------------------------------------------
 #-------------------------------------------------  ------------------------------
 #-------------------------------------------------------------------------------
+def initialize_fits_worker(args, inparam, orders, log_path):
+    global fits_worker_context
+    fits_worker_context = args, inparam, orders
+    configure_logging(log_path, args.debug, args.debug)
+
+
+def fit_nod_pair(job):
+    """Fit B and pass its FITS data to A for the same night and order."""
+    night_idx, order_idx = job
+    args, inparam, orders = fits_worker_context
+    b_table = main(args, inparam, order_idx, orders, 'B', night_idx)
+    # Retain the byte order and padding of the FITS table consumed by A.
+    with BytesIO() as stream:
+        fits.HDUList([fits.PrimaryHDU(), b_table]).writeto(stream)
+        stream.seek(0)
+        with fits.open(stream, memmap=False) as hdus:
+            a_table = main(args, inparam, order_idx, orders, 'A', night_idx, hdus[1])
+    return night_idx, order_idx, a_table, b_table
+
+
+def write_nightly_fits(results, nights, orders, outpath, band):
+    pending = {}
+    for night_idx, order_idx, a_table, b_table in results:
+        night = str(nights[night_idx])
+        completed = pending.setdefault(night, {})
+        completed[order_idx] = (a_table, b_table)
+        if len(completed) == len(orders):
+            with TemporaryDirectory(dir=outpath) as staging:
+                for beam_idx, beam in enumerate('AB'):
+                    extensions = [completed[i][beam_idx] for i in range(len(orders))]
+                    primary = fits.PrimaryHDU(np.ones((3, 3)))
+                    filename = f'{night}A0_{beam}treated_{band}.fits'
+                    temporary_file = os.path.join(staging, filename)
+                    fits.HDUList([primary, *extensions]).writeto(temporary_file)
+                    os.replace(temporary_file, os.path.join(outpath, filename))
+            del pending[night]
+
+
+def fit_all_nights(args, inparam, orders, log_path):
+    jobs = [(night, order) for night in range(len(inparam.nights))
+            for order in range(len(orders))]
+    initargs = args, inparam, orders, log_path
+    output_args = inparam.nights, orders, inparam.outpath, args.band
+
+    if args.Nthreads == 1:
+        initialize_fits_worker(*initargs)
+        results = map(fit_nod_pair, jobs)
+        write_nightly_fits(tqdm(results, total=len(jobs)), *output_args)
+        return
+
+    with ProcessPoolExecutor(max_workers=args.Nthreads, initializer=initialize_fits_worker,
+                             initargs=initargs) as pool:
+        pending = {pool.submit(fit_nod_pair, job) for job in jobs}
+
+        def completed_fits():
+            for future in as_completed(pending):
+                pending.remove(future)
+                yield future.result()
+
+        write_nightly_fits(tqdm(completed_fits(), total=len(jobs)), *output_args)
+
+
 if __name__ == '__main__':
 
     args = _argparse_step1()
@@ -676,21 +687,10 @@ if __name__ == '__main__':
     outpath = f'./Output/{args.targname}_{args.band}/A0Fits'
 #-------------------------------------------------------------------------------
     # Handle logger
-    logger = logging.getLogger(__name__)
-    if args.debug:
-        logger.setLevel(logging.DEBUG)
-    else:
-        logger.setLevel(logging.INFO)
-    formatter = logging.Formatter('%(asctime)s: %(module)s.py: %(levelname)s--> %(message)s')
-
-    file_hander  = logging.FileHandler(f'{outpath}/{args.targname}_{args.band}_A0Fits.log')
-    stream_hander= logging.StreamHandler()
-
-    file_hander.setFormatter(formatter)
-
-    logger.addHandler(file_hander)
-    logger.addHandler(stream_hander)
-    logger.propagate = False
+    log_path = f'{outpath}/{args.targname}_{args.band}_A0Fits.log'
+    configure_logging(log_path, args.debug)
+    stream_handler = logging.StreamHandler()
+    logger.addHandler(stream_handler)
 
     #-------------------------------------------------------------------------------
 
@@ -752,7 +752,7 @@ if __name__ == '__main__':
         logger.info(f'Only processing nights: {nightsFinal}')
 
     logger.info(f'Analyze {len(nightsFinal)} nights')
-    intnights = np.array( [np.int(i) for i in nightsFinal] )
+    intnights = np.array( [int(i) for i in nightsFinal] )
     if len(intnights[(intnights >= 20180401) & (intnights < 20190531)]) > 0:
         logger.info('''
 WARNING: Some of these nights were when the IGRINS K band was defocused!
@@ -778,29 +778,14 @@ For H band RVs: We do not expect any systematic changes in the H band as the
 
     #--------------------------------------------------------------------------
     # if not in debug mode than enter quite mode, i.e., all message saved in log file
-    if not args.debug: logger.removeHandler(stream_hander)
+    if not args.debug: logger.removeHandler(stream_handler)
     print('\n')
 
-    # Run order by order, multiprocessing over nights within an order
-    print('Processing the B nods first...')
-    for jerp in range(len(orders)):
-        if not args.debug:
-            print('Working on order {} ({:02d}/{:02d})'.format(
-                                orders[jerp], int(jerp+1), len(orders)))
-        # main( args, inparam, jerp, orders, 'B',0)
-        func = partial(main, args, inparam, jerp, orders, 'B')
-        outs = pqdm(np.arange(len(nightsFinal)), func, n_jobs=args.Nthreads)
-
-    print('B nods done! Halfway there! \n Now processing the A nods...')
-    for jerp in range(len(orders)):
-        if not args.debug:
-            print('Working on order {} ({:02d}/{:02d})'.format(
-                                orders[jerp], int(jerp+1), len(orders)))
-        func = partial(main, args, inparam, jerp, orders, 'A')
-        outs = pqdm(np.arange(len(nightsFinal)), func, n_jobs=args.Nthreads)
+    print('Fitting B and A for each night and order...')
+    fit_all_nights(args, inparam, orders, log_path)
 
     warning_r = log_warning_id(
-        f'{outpath}/{args.targname}_{args.band}_A0Fits.log', start_time)
+        log_path, start_time)
     if warning_r:
         print(f'''
 **********************************************************************************
@@ -809,13 +794,13 @@ WARNING!! you got warning message during this run. Please check the log file und
 **********************************************************************************
 ''')
     print('\n')
-    if not args.debug: logger.addHandler(stream_hander)
+    if not args.debug: logger.addHandler(stream_handler)
     logger.info('A0 Fitting Done!')
 
     end_time = datetime.now()
     logger.info(f'A0 Fitting using TelFit finished, Duration: {end_time - start_time}')
     print('The synthetic telluric templates have been saved under {}'.format(outpath))
-    print('If you chose to generate plots, they are saved under {}/figs'.format(outpath))
+    print(f'If you chose to generate plots, they are saved under {outpath}/figs_{args.band}')
     print('####################################################################################')
     print('You can now run main_step2.py to produce RV and vsini initial guess(es)')
     print('####################################################################################')

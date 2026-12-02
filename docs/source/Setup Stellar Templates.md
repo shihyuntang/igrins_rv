@@ -5,7 +5,7 @@ This page describes those that come with the code as well as how to use your own
 Details on how the supplied templates were constructed, as well as how sub-optimal choices of template Teff and log(g) may affect RVs, are given in the paper.
 ***
 
-> Starting from v1.5.1, the synthetic stellar templates are not shipped with **IGRINS RV** as to reduce the repo size. Synthetic stellar templates are now stored on google drive [link](https://drive.google.com/drive/folders/1WRiQ3PKCbhueQi6htd0zusq_1ieKXgHP?usp=sharing) under `./syn_template/`. 
+> Starting from v1.5.1, the synthetic stellar templates are not shipped with **IGRINS RV** as to reduce the repo size. Synthetic stellar templates are now stored on google drive [link](https://drive.google.com/drive/folders/1hICnCA71HEsz-EsJ0FBGvSif_hClgJAS?usp=sharing) under `./syn_template/`.
 > 
 > Also, Starting from v1.5.1, IGRINS RV can read in syn spectra as .gz compress format, so YOU DO NOT NEED TO **unzip** them!
 

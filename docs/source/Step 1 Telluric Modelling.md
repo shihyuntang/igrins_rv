@@ -4,6 +4,16 @@
 ***
 
 ## Input data for step1
+
+Activate `igrins_rv` before running Step 1. By default, TelFit uses the
+profile selected by `~/.TelFit/current`.
+See {doc}`Installation` for the one-time setup.
+
+Step 1 uses the compact H/K line tape when the active profile provides it
+and the model falls within its wavelength coverage. Set `-c` to the number
+of workers. Each worker fits the B and A nods for one night and order, and
+the nightly FITS files are written once their orders are complete.
+
 If you got 1D spectra from running `igrins plp`, please make sure you've moved your folder \
 `plp-master/final_A_B_spec/[target_name]` to `./igrins_rv-master/input/`.
 

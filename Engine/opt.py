@@ -1,3 +1,5 @@
+from collections import OrderedDict
+
 import sys
 import matplotlib
 import matplotlib.pyplot as plt
@@ -11,243 +13,259 @@ from Engine.rotint import rotint
 from Engine.macbro_dynamic    import macbro_dyn
 from Engine.rebin_jv import rebin_jv
 
-#-------------------------------------------------------------------------------
-def fmodel_chi(par,grad):
-    '''
-    Function to be optimized. Computes model spectrum and compares it with
-    data to calculate reduced chisq.
+# Indices that can change the spectrum before the fitted continuum and
+# A-beam blaze adjustment. See _make_objective for the full index map.
+_PRE_CONTINUUM_PARAMETERS = [*range(10), 13, 14]
+_BINARY_PRE_CONTINUUM_PARAMETERS = [*_PRE_CONTINUUM_PARAMETERS, 24, 25, 26, 27]
 
-    INPUTS:
-       w - The observed wavelength scale (air) in Angstroms.
-       x - The array of pixel indices from 0 to npts-1
-       par - The model parameters:
-          0: The shift of the sunspot spectrum (km/s)
-          1: The scale factor for the sunspot spectrum
-          2: The shift of the telluric spectrum (km/s)
-          3: The scale factor for the telluric spectrum
-          4: vsini (km/s)
-          5: The instrumental resolution (FWHM) in pixels
-          6: Wavelength 0-pt
-          7: Wavelength linear component
-          8: Wavelength quadratic component
-          9: Wavelength cubic component
-          10: Continuum zero point
-          11: Continuum linear component
-          12: Continuum quadratic component
-          13: IP linear component
-          14: IP quadratic component
-          15: Blaze dip center location        \
-          16: Blaze dip full width              |
-          17: Blaze dip depth                   | <-- If beam is A
-          18: Secondary blaze dip full width    |
-          19: Blaze dip depth                  /
-          20: Continuum cubic component      \
-          21: Continuum quartic component     |  <-- Only enabled for some orders, depending on size of region being fit
-          22: Continuum pentic component      |
-          23: Continuum hexic component      /
-          24: The shift of the secondary stellar spectrum (km/s)
-          25: The scale factor for the secondary stellar spectrum
-          26: vsini for the secondary stellar spectrum
-          27: Flux ratio fo secondary to primary, S2/S1
 
-     OUTPUTS:
-       chisq: Reduced chisq
-       (If global optimize_cp is False) smod: The model spectrum on the observed
-       wavelength scale.
-    '''
+def _cached(cache, key, calculate, *args):
+    """Return the cached value or calculate it, keeping the 32 most recent keys.
 
-    # Bring in global class of variables needed to generate model.
-    # Can't call these directly in function, as NLopt doesn't allow anything to
-    # be in the model function call besides par and grad.
+    Callers build each key from the exact bytes of the relevant parameters.
+    A hit skips ``calculate(*args)``. Both hits and new entries count as
+    recent uses, so the first entry in the OrderedDict is the least
+    recently used and is the one we discard when the cache fills up.
 
-    #global fitobj, optimize
-    global fitobj_cp, optimize_cp, binary_cp, rebin2to1_cp
+    This two-entry example shows the ordering and eviction:
 
-    watm_in = fitobj_cp.watm_in
-    satm_in = fitobj_cp.satm_in
-    mwave = fitobj_cp.mwave_in
-    mflux = fitobj_cp.mflux_in
-    if binary_cp:
-        mwave2 = fitobj_cp.mwave_in2
-        mflux2 = fitobj_cp.mflux_in2
+    >>> recent = OrderedDict([("A", "spectrum A"), ("B", "spectrum B")])
+    >>> recent.move_to_end("A")  # Reuse A, so it becomes the most recent.
+    >>> recent["C"] = "spectrum C"
+    >>> list(recent)
+    ['B', 'A', 'C']
+    >>> recent.popitem(last=False)
+    ('B', 'spectrum B')
+    """
+    if key not in cache:
+        cache[key] = calculate(*args)
+        if len(cache) > 32:
+            cache.popitem(last=False)
+    cache.move_to_end(key)
+    return cache[key]
 
-    #Make the wavelength scale
-    initwave = fitobj_cp.initwave.copy()
+
+def _fit_mask(fitobj):
+    """Select pixels used in chi-square for the current fit."""
+    mask = np.ones_like(fitobj.s, dtype=bool)
+    mask[(fitobj.s < .0)] = False
+
+    if len(fitobj.mask) != 0:
+        for maskbounds in fitobj.mask:
+            mask[(fitobj.x > maskbounds[0]) \
+                 & (fitobj.x < maskbounds[1]) ] = False
+
+    if len(fitobj.molmask) > 0:
+        for mb in fitobj.molmask:
+            mask[(fitobj.x >= mb[0]) & (fitobj.x <= mb[1])] = False
+
+    if len(fitobj.CRmask[1]) > 0:
+        for mb in fitobj.CRmask[1]:
+            mask[(fitobj.x >= fitobj.CRmask[0][mb]-1) \
+                    & (fitobj.x <= fitobj.CRmask[0][mb]+1)] = False
+    return mask
+
+
+def _make_objective(fitobj, optimize, binary):
+    """Build the reduced chi-square callback for one NLopt fit.
+
+    The callback receives ``par``, a 28-element vector shared by Steps 1–3.
+    The data, templates and masks come from ``fitobj``. The callback takes
+    a gradient argument for NLopt's interface. Nelder–Mead uses only the
+    objective value.
+
+    Parameter indices
+    -----------------
+     0: Primary stellar template velocity shift (km/s).
+     1: Primary stellar template power (exponent applied to flux).
+     2: Telluric template velocity shift (km/s).
+     3: Telluric template power (exponent applied to transmission).
+     4: Primary projected rotation speed, vsini (km/s).
+     5: Instrumental profile (IP) FWHM constant term (pixels).
+     6: Wavelength correction constant term (angstroms).
+     7: Wavelength correction linear term (angstroms).
+     8: Wavelength correction quadratic term (angstroms).
+     9: Wavelength correction cubic term (angstroms).
+    10: Continuum constant term.
+    11: Continuum linear term.
+    12: Continuum quadratic term.
+    13: IP FWHM linear coefficient.
+    14: IP FWHM quadratic coefficient.
+    15: Blaze dip center (pixels, A beam only).
+    16: Blaze dip full width (pixels, A beam only).
+    17: Blaze dip depth (A beam only).
+    18: Secondary blaze dip width (pixels, A beam only).
+    19: Additional depth of the secondary blaze dip (A beam only).
+    20: Continuum cubic term (when enabled for the order).
+    21: Continuum quartic term (when enabled for the order).
+    22: Continuum fifth-order term (when enabled for the order).
+    23: Continuum sixth-order term (when enabled for the order).
+    24: Secondary stellar template velocity shift (km/s, binary only).
+    25: Secondary stellar template power (binary only).
+    26: Secondary projected rotation speed, vsini (km/s, binary only).
+    27: Secondary-to-primary stellar flux ratio (binary only).
+
+    The wavelength correction uses Chebyshev coefficients on a normalized
+    wavelength coordinate. The IP and continuum polynomials use detector
+    pixel coordinates.
+
+    The callback returns reduced chi-square, or ``(model, chi_square)``
+    when ``optimize=False``. A trial that fails the model validity checks
+    returns the penalty ``1e10``.
+    """
+    c = 2.99792458e5  # km/s
+    # These inputs stay fixed while NLopt varies the parameter vector.
+    x = fitobj.x
+    x2, x3, x4, x5, x6 = (x**power for power in range(2, 7))
+    initwave = fitobj.initwave.copy()
     xgrid = (initwave-np.median(initwave)) / (np.max(initwave)-np.min(initwave))
-    dx = chebyshev.chebval(xgrid, par[6:10])
-    w = initwave + dx
+    mask = _fit_mask(fitobj)
+    observed = fitobj.s[mask]
+    variance = fitobj.u[mask]**2.
+    degrees_of_freedom = len(observed) - fitobj.npar
 
-    if np.all(np.diff(w) > 0) == False:
-        # print(f'{nc_cp}, {nk_cp}, {optkind_cp}: Hitting negative wavelength solution for some reason !')
-        return 1e10
+    # Caches live for one optimizer call. Creating another callback also
+    # prepares its mask and templates, including any changes between stages.
+    pre_continuum_cache = OrderedDict()
+    primary_rotation_cache = OrderedDict()
+    secondary_rotation_cache = OrderedDict()
+    telluric_projection_cache = OrderedDict()
+    pre_continuum_indices = (
+        _BINARY_PRE_CONTINUUM_PARAMETERS if binary else _PRE_CONTINUUM_PARAMETERS
+    )
+    # Use the primary grid unless the binary model rebins star 1 onto star 2.
+    projection_rv_index = 24 if binary and not fitobj.rebin2to1 else 0
 
-    # Define the speed of light in km/s and other useful quantities
-    c = 2.99792458e5
-    npts = len(w)
-
-    # Apply velocity shifts and scale
-    watm = watm_in*(1.+par[2]/c)
-    satm = satm_in**par[3]
-
-    #Verify that new wavelength scale is a subset of old telluric wavelength scale.
-    if (w[0] < watm[0]) or (w[-1] > watm[-1]):
-        #print('WAVE ERROR 2: w subset of watm, w goes from ' +
-        #            str(w[0]) + ' to '+str(w[-1]) +
-        #            ' and watm goes from ' + str(watm[0]) +
-        #            ' to ' + str(watm[-1])
-        #            )
-        return 1e10
-
-    if mwave is not None:
-
-        wspot = mwave*(1.+par[0]/c)
-        sspot = mflux**par[1]
-
-        # Verify that new wavelength scale is a subset of stellar wavelength scale.
-        if (w[0] < wspot[0]) or (w[-1] > wspot[-1]):
-            #print('WAVE ERROR 3:  w not subset of wspot, w goes from '
-            #            + str(w[0]) + ' to '+str(w[-1]) +
-            #            ' and wspot goes from ' + str(wspot1[0]) +
-            #            ' to '+str(wspot1[-1])
-            #            )
-            return 1e10
-
-        vsini = par[4]
-
-        # Rotationally broaden stellar template
+    def broaden(wave, flux, vsini):
         if vsini >= 0.5:
-            wspot1,rspot1 = rotint(wspot, sspot, vsini)
-        else:
-            wspot1 = wspot
-            rspot1 = sspot
+            return rotint(wave, flux, vsini)
+        return wave, flux
 
-        if binary_cp:
+    def model_before_continuum(par):
+        """Build the model on detector pixels before the fitted continuum adjustment."""
+        # Set the trial wavelength solution and shift the telluric template.
+        dx = chebyshev.chebval(xgrid, par[6:10])
+        w = initwave + dx
+        if not np.all(np.diff(w) > 0):
+            return None
 
-            wspot2 = mwave2*(1.+par[24]/c)
-            sspot2 = mflux2**par[25]
+        watm = fitobj.watm_in*(1.+par[2]/c)
+        satm = fitobj.satm_in**par[3]
+        if w[0] < watm[0] or w[-1] > watm[-1]:
+            return None
 
-            vsini2 = par[26]
-            # Rotationally broaden stellar template
-            if vsini2 >= 0.5:
-                wspot2,rspot2 = rotint(wspot2, sspot2, vsini2)
+        if fitobj.mwave_in is not None:
+            wspot = fitobj.mwave_in*(1.+par[0]/c)
+            sspot = fitobj.mflux_in**par[1]
+            if w[0] < wspot[0] or w[-1] > wspot[-1]:
+                return None
+
+            # Rotation depends only on the star's RV, template power and vsini.
+            primary_key = par[[0, 1, 4]].tobytes()
+            wspot1, rspot1 = _cached(primary_rotation_cache, primary_key, broaden,
+                                     wspot, sspot, par[4])
+            if binary:
+                wspot2 = fitobj.mwave_in2*(1.+par[24]/c)
+                sspot2 = fitobj.mflux_in2**par[25]
+                wspot2, rspot2 = _cached(secondary_rotation_cache, par[24:27].tobytes(),
+                                         broaden, wspot2, sspot2, par[26])
+                # Apply the flux ratio to a copy so it cannot change cached rotation.
+                rspot2 = rspot2.copy()
+                rspot2 *= par[27]
+                if fitobj.rebin2to1:
+                    if wspot2[0] > wspot1[0] or wspot2[-1] < wspot1[-1]:
+                        return None
+                    rspot2n = rebin_jv(wspot2, rspot2, wspot1, True)
+                    rspot = rspot1 + rspot2n
+                    wspot = wspot1.copy()
+                else:
+                    if wspot2[0] < wspot1[0] or wspot2[-1] > wspot1[-1]:
+                        return None
+                    rspot1n = rebin_jv(wspot1, rspot1, wspot2, True)
+                    rspot = rspot2 + rspot1n
+                    wspot = wspot2.copy()
+                rspot /= (1+par[27])
             else:
-                wspot2 = wspot2
-                rspot2 = sspot2
+                rspot, wspot = rspot1, wspot1
 
-            rspot2   *=  par[27]
-
-            if fitobj_cp.rebin2to1:
-                # Verify that new wavelength scale is a subset of stellar wavelength scale.
-                if (wspot2[0] > wspot1[0]) or (wspot2[-1] < wspot1[-1]):
-                    return 1e10
-
-                rspot2n = rebin_jv(wspot2,rspot2,wspot1,True)
-                rspot   = rspot1 + rspot2n
-                wspot   = wspot1.copy()
-            else:
-                # Verify that new wavelength scale is a subset of stellar wavelength scale.
-                if (wspot2[0] < wspot1[0]) or (wspot2[-1] > wspot1[-1]):
-                    return 1e10
-
-                rspot1n = rebin_jv(wspot1,rspot1,wspot2,True)
-                rspot   = rspot2 + rspot1n
-                wspot   = wspot2.copy()
-
-            rspot /= (1+par[27])
-
+            if wspot[0] < watm[0] or wspot[-1] > watm[-1]:
+                return None
+            # The projected transmission depends on telluric shift and power,
+            # plus the destination star's RV. Rotation leaves that grid unchanged.
+            projection_key = par[[2, 3, projection_rv_index]].tobytes()
+            satm2 = _cached(telluric_projection_cache, projection_key, rebin_jv,
+                            watm, satm, wspot, False)
+            smod2 = rspot*satm2
         else:
-            rspot = rspot1; wspot = wspot1
+            # Step 1 fits the telluric template without stellar broadening.
+            smod2 = satm.copy()
+            wspot = watm.copy()
 
-        if (wspot[0] < watm[0]) or (wspot[-1] > watm[-1]):
-            #print('WAVE ERROR 5: wspot not subset of satm, wspot goes from '
-            #            + str(wspot[0]) + ' to ' + str(wspot[-1]) +
-            #            ' and watm goes from ' + str(watm[0]) +
-            #            ' to ' + str(watm[-1]))
+        # Evaluate the instrumental profile on the model grid before broadening.
+        mnw = np.mean(w)
+        dw = (w[-1] - w[0])/(len(w)-1.)
+        vel = (wspot-mnw)/mnw*c
+        fwhmraw = par[5] + par[13]*x + par[14]*x2
+        try:
+            spl = splrep(w, fwhmraw)
+        except Exception:
+            return None
+        fwhm = splev(wspot, spl)
+
+        # Extend the instrumental profile as a constant beyond the data.
+        fwhm[wspot < w[0]] = fwhm[wspot >= w[0]][0]
+        fwhm[wspot > w[-1]] = fwhm[wspot <= w[-1]][-1]
+        if np.min(fwhm) < 1 or np.max(fwhm) > 8:
+            return None
+
+        vhwhm = dw*np.abs(fwhm)/mnw*c/2.
+        nsmod = macbro_dyn(vel, smod2, vhwhm)
+        smod = rebin_jv(wspot, nsmod, w, False)
+        # The baseline continuum is fixed. The fitted adjustment comes later.
+        smod *= fitobj.continuum
+        return smod
+
+    def fmodel_chi(par, grad):
+        # The fitted continuum and A-beam blaze dip only scale the final
+        # detector-grid spectrum. Apply them below so that changing a
+        # continuum coefficient such as par[10] leaves this cache key unchanged.
+        #
+        # On a miss, model_before_continuum can still reuse parts of the model.
+        # Stellar rotation and telluric projection have separate keys because
+        # they depend on different parameters. Changing vsini (par[4]) changes
+        # the stellar rotation but leaves the telluric projection reusable.
+        # Changing the IP width (par[5]) leaves both reusable. The rebuilt
+        # model applies instrumental broadening and rebins the result in either case.
+        key = par[pre_continuum_indices].tobytes()
+        pre_continuum_model = _cached(pre_continuum_cache, key, model_before_continuum, par)
+        if pre_continuum_model is None:
             return 1e10
-            
-        # Now rebin the telluric spectrum onto the stellar wavelength scale
-        satm2 = rebin_jv(watm, satm, wspot, False)
 
-        # Mutliply rotationally broadened spot by telluric to create total spectrum
-        smod2 = rspot*satm2
-    else:
-        smod2 = satm.copy()
-        wspot = watm.copy()
+        continuum_adjustment = (par[10] + par[11]*x + par[12]*x2 + par[20]*x3
+                                + par[21]*x4 + par[22]*x5 + par[23]*x6)
+        if fitobj.masterbeam == 'A':
+            blaze_dip = np.zeros_like(continuum_adjustment)
+            blaze_dip[(x >= (par[15]-par[16]/2))
+                      & (x <= (par[15]+par[16]/2))] = par[17]
+            blaze_dip[(x >= (par[15]+par[16]/2-par[18]))
+                      & (x <= (par[15]+par[16]/2))] += par[19]
+            continuum_adjustment -= blaze_dip
+        # Scale a copy so each trial starts from the same cached spectrum.
+        smod = pre_continuum_model.copy()
+        smod *= continuum_adjustment
+        chisq = np.sum((observed - smod[mask])**2. / variance)
+        chisq = chisq / degrees_of_freedom
+        return chisq if optimize else (smod, chisq)
 
-    #Find mean observed wavelength and create a telluric velocity scale
-    mnw = np.mean(w)
-    dw = (w[-1] - w[0])/(npts-1.)
-    vel = (wspot-mnw)/mnw*c
+    return fmodel_chi
 
-    fwhmraw = par[5] + par[13]*(fitobj_cp.x) + par[14]*(fitobj_cp.x**2)
-    try:
-        spl = splrep(w, fwhmraw)
-    except:
-        return 1e10
-    fwhm = splev(wspot,spl)
-
-    # Have IP extend as constant past wave bounds of data
-    fwhm[(wspot < w[0])]  = fwhm[(wspot >= w[0])][0]
-    fwhm[(wspot > w[-1])] = fwhm[(wspot <= w[-1])][-1]
-    if (np.min(fwhm) < 1) or (np.max(fwhm) > 8):
-        return 1e10
-
-    #Handle instrumental broadening
-    vhwhm = dw*np.abs(fwhm)/mnw*c/2.
-    nsmod = macbro_dyn(vel, smod2, vhwhm)
-
-    #Rebin model to observed wavelength scale
-    smod = rebin_jv(wspot, nsmod ,w, False)
-
-    # Load saved continuum
-    c2 = fitobj_cp.continuum
-    smod *= c2
-
-    # Apply continuum adjustment
-    cont = par[10] + par[11]*fitobj_cp.x + par[12]*(fitobj_cp.x**2) \
-            + par[20]*(fitobj_cp.x**3) + par[21]*(fitobj_cp.x**4) \
-            + par[22]*(fitobj_cp.x**5) + par[23]*(fitobj_cp.x**6)
-    if fitobj_cp.masterbeam == 'A':
-        bucket = np.zeros_like(cont)
-        bucket[(fitobj_cp.x >= (par[15]-par[16]/2))         \
-                & (fitobj_cp.x <= (par[15]+par[16]/2))] = par[17]
-        bucket[(fitobj_cp.x >= (par[15]+par[16]/2-par[18])) \
-                & (fitobj_cp.x <= (par[15]+par[16]/2))] += par[19]
-        cont -= bucket
-    smod *= cont
-
-    mask = np.ones_like(smod, dtype=bool)
-    mask[(fitobj_cp.s < .0)] = False
-
-    if len(fitobj_cp.mask) != 0:
-        for maskbounds in fitobj_cp.mask:
-            mask[(fitobj_cp.x > maskbounds[0]) \
-                 & (fitobj_cp.x < maskbounds[1]) ] = False
-
-    if len(fitobj_cp.molmask) > 0:
-        for mb in fitobj_cp.molmask:
-            mask[(fitobj_cp.x >= mb[0]) & (fitobj_cp.x <= mb[1])] = False
-
-    if len(fitobj_cp.CRmask[1]) > 0:
-        for mb in fitobj_cp.CRmask[1]:
-            mask[(fitobj_cp.x >= fitobj_cp.CRmask[0][mb]-1) \
-                    & (fitobj_cp.x <= fitobj_cp.CRmask[0][mb]+1)] = False
-
-
-    # Compute chisq
-    chisq = np.sum((fitobj_cp.s[mask] - smod[mask])**2. / fitobj_cp.u[mask]**2.)
-    chisq = chisq / (len(smod[mask]) - fitobj_cp.npar)
-
-    if optimize_cp == True:
-        return chisq
-    else:
-        return smod,chisq
 
 def fmod(par,fitobj,binary=False):
-    '''
-    Same as fmodel_chi(), but meant to provide best fit model, not for
-    optimization. Always returns both smod and chisq.
-    '''
+    """Evaluate a fitted model for outputs and plots.
+
+    Return the model, reduced chi-square, wavelength and total continuum.
+    See ``_make_objective`` for the parameter indices.
+    """
 
     watm_in = fitobj.watm_in
     satm_in = fitobj.satm_in
@@ -421,24 +439,7 @@ def fmod(par,fitobj,binary=False):
         cont -= bucket
     smod *= cont
 
-    mask = np.ones_like(smod, dtype=bool)
-    mask[(fitobj.s < .0)] = False
-
-    if len(fitobj.mask) != 0:
-        for maskbounds in fitobj.mask:
-            mask[(fitobj.x > maskbounds[0]) \
-                    & (fitobj.x < maskbounds[1]) ] = False
-
-    if len(fitobj.molmask) > 0:
-        for mb in fitobj.molmask:
-            mask[(fitobj.x >= mb[0]) \
-                    & (fitobj.x <= mb[1])] = False
-
-    if len(fitobj.CRmask[1]) > 0:
-        for mb in fitobj.CRmask[1]:
-            mask[(fitobj.x >= fitobj.CRmask[0][mb]-1) \
-                    & (fitobj.x <= fitobj.CRmask[0][mb]+1)] = False
-
+    mask = _fit_mask(fitobj)
 
     # Compute chisq
     chisq = np.sum((fitobj.s[mask] - smod[mask])**2. / fitobj.u[mask]**2.)
@@ -450,14 +451,13 @@ def fmod(par,fitobj,binary=False):
 
 
 
-# def optimizer(par0,dpar0, hardbounds_v_ip, fitobj, optimize, logger, night, order, tag, optkind, nc, nk):
 def optimizer(par0, dpar0, hardbounds_v_ip, fitobj, optimize, binary=False):
     '''
     Prepares and applies NLOpt optimization to find spectral model that
     best fits data
 
     Inputs:
-    par0            : Initial guesses for spectral model parameters
+    par0            : Initial guesses for the 28 parameters listed in _make_objective
     dpar0           : Amount optimizer can vary spectral model parameters from
                         initial guesses
     hardbounds_v_ip : List of absolute upper and lower boundaries for vsini
@@ -470,14 +470,8 @@ def optimizer(par0, dpar0, hardbounds_v_ip, fitobj, optimize, binary=False):
     parfit   : Best-fit spectral model parameters
     '''
 
-    # NLopt convenience function.
-    global fitobj_cp, optimize_cp, binary_cp
-    fitobj_cp   = fitobj
-    optimize_cp = optimize
-    binary_cp   = binary
-
     opt = nlopt.opt(nlopt.LN_NELDERMEAD, 28)
-    opt.set_min_objective(fmodel_chi)
+    opt.set_min_objective(_make_objective(fitobj, optimize, binary))
     lows  = par0-dpar0
     highs = par0+dpar0
 
@@ -499,7 +493,7 @@ def optimizer(par0, dpar0, hardbounds_v_ip, fitobj, optimize, binary=False):
         if par0[5] -lows[5] < 1e-4:
             par0[5] = par0[5] + 1e-4
 
-    if fitobj_cp.masterbeam == 'A':
+    if fitobj.masterbeam == 'A':
         if dpar0[15] != 0:
             lows[15] = hardbounds_v_ip[4]; highs[15] = hardbounds_v_ip[5]
             if highs[15]-par0[15] < 1e-4:
@@ -550,9 +544,7 @@ def optimizer(par0, dpar0, hardbounds_v_ip, fitobj, optimize, binary=False):
 
     maxruntime = 1200 #seconds
     opt.set_maxtime(maxruntime)
-    # Quit optimization based on relative change in output fit parameters between iterations.
-    # Choosing smaller change tolerance than 1e-6 has demonstrated no improvement in precision.
+    # Stop on relative improvement in the objective.
     opt.set_ftol_rel(1e-11)
-    # opt.set_ftol_rel(1e-2)
     parfit = opt.optimize(par0)
     return parfit

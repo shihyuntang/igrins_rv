@@ -1,8 +1,11 @@
 # Don't track content of these folders
 docs/build/*
 .vscode/*
-
+Output/*
+Input/*
+diagnostic/*
 
 ###################
 *.pyc
 *.DS_Store
+*.dat

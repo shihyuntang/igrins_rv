@@ -5,7 +5,7 @@ from Engine.detect_peaks import detect_peaks
 from Engine.rebin_jv import rebin_jv
 
 
-def cr_masker(parfit, fitobj, binary, tel=False):
+def cr_masker(parfit, fitobj, binary, tel=False, *, model=None):
     '''
     Identify cosmic rays and hot pixels in spectrum, as well as places where
     the model does not have the ability to reflect the data.
@@ -13,6 +13,7 @@ def cr_masker(parfit, fitobj, binary, tel=False):
     Inputs:
     parfit    : Best fit spectral model parameters
     fitobj    : Class containing data to be fit and stellar and telluric templates
+    model     : Optional result of fmod for the same fit and parameters
 
     Outputs:
     CRmaskF : Pixels to be masked
@@ -25,15 +26,12 @@ def cr_masker(parfit, fitobj, binary, tel=False):
         clip_slope_tol = 300
         clip_pixel_tol = 6
 
-    fit,chi,w,continuum = fmod(parfit, fitobj, binary)
+    if model is None:
+        model = fmod(parfit, fitobj, binary)
+    fit, _, _, continuum = model
 
     # Everywhere where data protrudes high above model, check whether slope
     # surrounding protrusion is /\ and mask if sufficiently steep
-
-    initwave = fitobj.initwave.copy()
-    xgrid = (initwave - np.median(initwave)) / (np.max(initwave) - np.min(initwave))
-    dx = chebyshev.chebval(xgrid, parfit[6:10])
-    w = initwave + dx
 
     xdata = fitobj.x.copy()
     sdata = fitobj.s.copy()

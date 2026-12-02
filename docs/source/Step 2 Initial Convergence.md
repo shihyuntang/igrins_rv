@@ -45,7 +45,7 @@ Call as:
 * -logg : Synthetic stellar template log(g) (cgs). See `./Engine/syn_template` for all those available.
 * -c : Specifies number of CPU threads to use, default is 1/2 of available ones
 * -n_use : Specifies an array of observations you wish to process here (e.g. [20181111,20181112]) if you don't want to process all the observations in the `./Input/*target/` folder
-* -plot : If set, will generate plots of fitting results under `./Output/[target_name][band]/figs/main_step2[band]_[run_number]`
+* -plot : If set, will generate plots of fitting results under `./Output/[target_name]_[band]/figs/main_step2_[band]_[run_number]`
 * -DeBug : If set, DeBug logging will be output, as well as (lots of) extra plots
 
 
@@ -55,7 +55,7 @@ Output files are saved as `./Output/[target_name]_[band]/Initguesser_results_[ru
 
 ### --Plots from step2--
 
-If the -plot keyword was specified, plots of individual spectral fits will be under `./Output/[target_name]_[band]/figs/main_step3_[band]_[run_number]`. The plots with the prefix:
+If the -plot keyword was specified, plots of individual spectral fits will be under `./Output/[target_name]_[band]/figs/main_step2_[band]_[run_number]`. The plots with the prefix:
 * "parfit" show the full spectral fit to the data
 * "parfitS" shows solely the stellar template contribution
 * "parfitT" shows solely the telluric template contribution

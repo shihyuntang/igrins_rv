@@ -1,3 +1,7 @@
+from concurrent.futures import ProcessPoolExecutor, as_completed
+
+from tqdm import tqdm
+
 from Engine.importmodule import *
 from Engine.importmodule import read_prepdata
 from Engine.set_argparse import _argparse_step2
@@ -381,11 +385,6 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
         x, wave, s, u, xbounds
         )
 
-    # Save data for second template cutting after optimization cycle 1 done
-    s_save = s_piece.copy()
-    x_save = x_piece.copy()
-    u_save = u_piece.copy()
-
     satm_in, watm_in, wave_piece, s_piece, u_piece, x_piece = trim_tel_data(
         watm, satm, wave_piece, s_piece, u_piece, x_piece
         )
@@ -602,7 +601,9 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
 
     # if best fit model dips below zero at any point, we're to close to edge of
     # blaze, fit may be compromised, throw out result
-    smod,chisq,trash,trash2 = fmod(parfit,fitobj,args.binary)
+    # The full-spectrum plot uses the same model as the acceptance check.
+    final_model = fmod(parfit, fitobj, args.binary)
+    smod, chisq, _, _ = final_model
     if len(smod[(smod < 0)]) > 0:
         logger.warning(f'  --> Best fit model dips below 0 for {night}! '
                             'May be too close to edge of blaze, throwing '
@@ -630,7 +631,7 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
             trk, inparam, args, step2or3,order)
         outplotter_23(
             parfit, fitobj,  'parfit_{}_{}_{}'.format(order,night,tag),
-            trk, inparam, args, step2or3, order, chi_new=chisq)
+            trk, inparam, args, step2or3, order, chi_new=chisq, model=final_model)
 
     rv0 = parfit[0]
     # Barycentric correction
@@ -654,6 +655,40 @@ def main(args, inparam, orders, order_use, trk, step2or3, i):
 
 #-------------------------------------------------------------------------------
 #-------------------------------------------------------------------------------
+def initialize_fitting_worker(args, inparam, orders, trk, step2or3):
+    """Pass the templates and all-night inputs once to each process."""
+    global logger, worker_context
+    worker_context = args, inparam, orders, int(args.label_use), trk, step2or3
+    if 'logger' not in globals():
+        logger, stream_handler = setup_logger(args, inparam.outpath)
+        if not args.debug:
+            logger.removeHandler(stream_handler)
+
+
+def fit_night(night_index):
+    return main(*worker_context, night_index)
+
+
+def fit_all_nights(args, inparam, orders, trk, step2or3):
+    """Fit each night's initial guess and return results in input order."""
+    initargs = args, inparam, orders, trk, step2or3
+    n_nights = len(inparam.nights)
+    if args.Nthreads == 1:
+        initialize_fitting_worker(*initargs)
+        return [fit_night(night) for night in tqdm(range(n_nights), desc='Fitting nights')]
+
+    # Each job tries the requested order and handles any fallback within
+    # that night. One pool serves every night, including queued nights.
+    results = [None] * n_nights
+    with ProcessPoolExecutor(max_workers=args.Nthreads, initializer=initialize_fitting_worker,
+                             initargs=initargs) as pool:
+        pending = {pool.submit(fit_night, night): night for night in range(n_nights)}
+        for future in tqdm(as_completed(pending), total=n_nights, desc='Fitting nights'):
+            # Workers can finish in any order. Keep the initial-guess CSV in input order.
+            results[pending.pop(future)] = future.result()
+    return results
+
+
 if __name__ == '__main__':
 
     args = _argparse_step2()
@@ -830,14 +865,7 @@ For H band RVs: We do not expect any systematic changes in the H band as the res
     if not args.debug: logger.removeHandler(stream_hander)
     print('\n')
 
-    # Run order by order, multiprocessing over nights within an order
-    func = partial(
-        main, args, inparam, orders, int(args.label_use), trk, step2or3
-        )
-    outs = pqdm(np.arange(len(nightsFinal)), func, n_jobs=args.Nthreads)
-
-    # for ii in np.arange(len(nightsFinal)):
-    #     main(args, inparam, orders, int(args.label_use), trk, step2or3, ii)
+    outs = fit_all_nights(args, inparam, orders, trk, step2or3)
 
     # Write outputs to file
     vsinis = []; finalrvs = []; vsinis2 = []; finalrvs2 = []

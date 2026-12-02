@@ -118,7 +118,7 @@ def init_fitsread(path,kind,beam,night,order,tag,band,Ncuts=None):
                 fluxlist1 = fluxlist0[ia]
                 s2nlist1 = s2nlist0[ia]
                 xlist = np.arange(len(wavelist1), dtype=float) \
-                            + np.float(Nstartcut)
+                            + float(Nstartcut)
             else:
                 wavelist1 = wavelist0
                 fluxlist1 = fluxlist0
@@ -176,7 +176,7 @@ def init_fitsread(path,kind,beam,night,order,tag,band,Ncuts=None):
             wavelist = wavelist0[ia]
             fluxlist = fluxlist0[ia]
             s2nlist = s2nlist0[ia]
-            xlist = np.arange(len(wavelist), dtype=float) + np.float(Nstartcut)
+            xlist = np.arange(len(wavelist), dtype=float) + float(Nstartcut)
         else:
             wavelist = wavelist0
             fluxlist = fluxlist0

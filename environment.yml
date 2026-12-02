@@ -1,21 +1,22 @@
 name: igrins_rv
 channels:
   - conda-forge
-  - defaults
+  - nodefaults
 dependencies:
-  - python>=3.7
+  - python=3.13
   - matplotlib
-  - numpy
+  - numpy=2.4
   - pandas
   - scipy
   - astropy
   - multiprocess
   - cython
+  - setuptools
   - requests
-  - nlopt=2.7.*
+  - nlopt=2.11
   - numba
   - pip
   - pip:
-    - pysynphot
+    - synphot
     - more_itertools
     - pqdm

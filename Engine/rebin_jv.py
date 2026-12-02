@@ -88,7 +88,7 @@ def rebin_jv(Wold, Sold, Wnew, verbose, logger=None):
 
         W = np.empty((XFac,Nnew)) #initialize W as array
         for i in range(XFac): #loop thru subpixels
-            W[i,:] = Wnew + dW*(np.float(2*i+1)/(2.0*XFac) - 0.5) #pixel centers in W
+            W[i,:] = Wnew + dW*(float(2*i+1)/(2.0*XFac) - 0.5) #pixel centers in W
 
         # W = np.transpose(W) #transpose W before Merging
         W = W.T #same as np.transpose(W), but faster
